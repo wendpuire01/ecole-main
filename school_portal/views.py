@@ -7,7 +7,7 @@ from django.db.models import Avg, Count, Q
 from datetime import datetime
 import json
 
-from .models import Student, Class, Teacher, Subject, Mark, Assignment
+from .models import Student, Class, Teacher, Subject, Mark, Assignment, Period
 from main.decorators import academic_required, teacher_mgmt_required
 
 
@@ -836,6 +836,10 @@ def grades_list(request):
                 messages.error(request, "Vous ne pouvez pas saisir des notes pour cette matière.")
                 return redirect('grades_list')
 
+        if not Period.objects.filter(is_active=True).exists():
+            messages.error(request, "Aucune période active : activez une période avant de saisir des notes.")
+            return redirect(request.get_full_path())
+
         try:
             classe_id = request.POST.get('classe')
             subject_id = request.POST.get('subject')
@@ -850,7 +854,6 @@ def grades_list(request):
             classe = Class.objects.get(pk=classe_id)
 
             # Récupérer la période active
-            from .models import Period
             current_period = Period.objects.filter(is_active=True).first()
 
             # Créer l'assignment pour cette évaluation
@@ -945,6 +948,7 @@ def grades_list(request):
         'class_obj': class_obj,
         'subject_obj': subject_obj,
         'total_students': len(students_list),
+        'active_period': Period.objects.filter(is_active=True).first(),
     }
     return render(request, 'grades/grades_list.html', context)
 
@@ -962,9 +966,9 @@ def save_grade(request):
         student = Student.objects.get(pk=student_id)
         subject = Subject.objects.get(pk=subject_id)
 
-        # Récupérer la période active
-        from .models import Period
         current_period = Period.objects.filter(is_active=True).first()
+        if not current_period:
+            return JsonResponse({'success': False, 'error': 'Aucune période active : activez une période avant de saisir des notes.'}, status=400)
 
         # Créer ou récupérer un assignment par défaut
         assignment, created = Assignment.objects.get_or_create(
@@ -1653,7 +1657,6 @@ def bulk_report_cards(request):
 @login_required
 def periods_list(request):
     """Liste et gestion des périodes scolaires"""
-    from .models import Period
 
     periods = Period.objects.all().order_by('-academic_year', 'start_date')
 
@@ -1669,7 +1672,6 @@ def periods_list(request):
 @require_POST
 def activate_period(request, period_id):
     """Active une période et désactive toutes les autres"""
-    from .models import Period
 
     try:
         # Récupérer la période
@@ -1696,7 +1698,6 @@ def activate_period(request, period_id):
 @login_required
 def period_create(request):
     """Créer une nouvelle période"""
-    from .models import Period
     from django import forms
 
     class PeriodForm(forms.ModelForm):
@@ -1738,7 +1739,6 @@ def period_create(request):
 @login_required
 def period_edit(request, period_id):
     """Modifier une période existante"""
-    from .models import Period
     from django import forms
 
     period = get_object_or_404(Period, id=period_id)
@@ -1784,7 +1784,6 @@ def period_edit(request, period_id):
 @require_POST
 def period_delete(request, period_id):
     """Supprimer une période"""
-    from .models import Period
 
     period = get_object_or_404(Period, id=period_id)
     period_name = period.get_name_display()
