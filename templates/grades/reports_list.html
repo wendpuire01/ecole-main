@@ -110,13 +110,11 @@
                                 {% endwith %}
                             </td>
                             <td>
-                                {% with student.marks.count as marks_count %}
-                                {% if marks_count > 0 %}
-                                <span class="badge bg-success">{{ marks_count }} note(s)</span>
+                                {% if student.marks_count > 0 %}
+                                <span class="badge bg-success">{{ student.marks_count }} note(s)</span>
                                 {% else %}
                                 <span class="badge bg-warning">Aucune note</span>
                                 {% endif %}
-                                {% endwith %}
                             </td>
                             <td>
                                 <div class="btn-group btn-group-sm">

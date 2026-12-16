@@ -1064,7 +1064,7 @@ def reports_list(request):
             Q(matricule__icontains=search)
         )
 
-    students = students.order_by('name', 'first_name')
+    students = students.annotate(marks_count=Count('mark')).order_by('name', 'first_name')
 
     classes = my_classes if is_teacher else Class.objects.all()
 
