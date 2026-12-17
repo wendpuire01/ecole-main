@@ -15,6 +15,9 @@
             <a href="{% url 'assign_students' class.id %}" class="btn btn-success">
                 <i class="fas fa-user-plus me-2"></i>Assigner Étudiants
             </a>
+            <a href="{% url 'class_coefficients' class.id %}" class="btn btn-outline-primary">
+                <i class="fas fa-balance-scale me-2"></i>Coefficients
+            </a>
             <a href="{% url 'class_edit' class.id %}" class="btn btn-outline-primary">
                 <i class="fas fa-edit me-2"></i>Modifier
             </a>

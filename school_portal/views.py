@@ -3,6 +3,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib import messages
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
+from django.db import transaction
 from django.db.models import Avg, Count, Q
 from datetime import datetime
 import json
@@ -352,53 +353,21 @@ def class_create(request):
                 context = {'teachers': teachers, 'subjects': subjects}
                 return render(request, 'classes/class_form.html', context)
 
-            # Créer la classe
-            class_obj = Class.objects.create(
-                name=name,
-                level=level,
-                teacher_id=teacher_id if teacher_id else None,
-            )
+            rows = _parse_subject_rows(request.POST)
 
-            print(f"Classe créée: {class_obj.id} - {class_obj.name}")
+            with transaction.atomic():
+                class_obj = Class.objects.create(
+                    name=name,
+                    level=level,
+                    teacher_id=teacher_id if teacher_id else None,
+                )
+                fee_warning = _save_scolarite_fee(class_obj, scolarite_amount)
+                _save_subject_rows(class_obj, rows)
 
-            fee_warning = _save_scolarite_fee(class_obj, scolarite_amount)
             if fee_warning:
                 messages.warning(request, fee_warning)
 
-            # Récupérer les matières, enseignants et coefficients
-            subject_ids = request.POST.getlist('subjects[]')
-            teacher_ids = request.POST.getlist('teachers[]')
-            coefficients = request.POST.getlist('coefficients[]')
-
-            print(f"Matières: {subject_ids}")
-            print(f"Enseignants: {teacher_ids}")
-            print(f"Coefficients: {coefficients}")
-
-            # Importer le modèle SubjectClass
-            from .models import SubjectClass
-
-            # Créer les associations matière-classe avec enseignant et coefficient
-            for i, subject_id in enumerate(subject_ids):
-                if subject_id:  # Si une matière est sélectionnée
-                    subject = Subject.objects.get(pk=subject_id)
-                    teacher_id_for_subject = teacher_ids[i] if i < len(teacher_ids) else None
-                    coefficient = int(coefficients[i]) if i < len(coefficients) and coefficients[i] else 1
-
-                    # Ajouter la classe à la matière
-                    subject.classes.add(class_obj)
-
-                    # Créer l'entrée SubjectClass avec l'enseignant et le coefficient
-                    SubjectClass.objects.create(
-                        subject=subject,
-                        classe=class_obj,
-                        teacher_id=teacher_id_for_subject if teacher_id_for_subject else None,
-                        coefficient=coefficient
-                    )
-
-                    teacher_name = Teacher.objects.get(pk=teacher_id_for_subject).name if teacher_id_for_subject else "Non assigné"
-                    print(f"Matière ajoutée: {subject.name} - Prof: {teacher_name} - Coef: {coefficient}")
-
-            messages.success(request, f'Classe {class_obj.name} créée avec succès avec {len(subject_ids)} matière(s)')
+            messages.success(request, f'Classe {class_obj.name} créée avec succès avec {len(rows)} matière(s)')
             print("=== FIN CREATION CLASSE - SUCCESS ===")
             return redirect('classes_list')
         except Exception as e:
@@ -466,6 +435,81 @@ def assign_students(request, pk):
     return render(request, 'classes/assign_students.html', context)
 
 
+def _parse_coefficient(value, subject_name=''):
+    """Coefficient entier entre 1 et 10 (vide = 1). Lève ValueError avec un message clair."""
+    value = (value or '').strip()
+    if not value:
+        return 1
+    try:
+        coef = int(value)
+    except ValueError:
+        raise ValueError(f'Coefficient invalide pour {subject_name or "une matière"} : « {value} » (nombre entier attendu).')
+    if not 1 <= coef <= 10:
+        raise ValueError(f'Coefficient de {subject_name or "une matière"} hors limites : {coef} (entre 1 et 10).')
+    return coef
+
+
+def _parse_subject_rows(post):
+    """Lit et valide les lignes matière/enseignant/coefficient du formulaire de classe,
+    AVANT toute modification en base."""
+    subject_ids = post.getlist('subjects[]')
+    teacher_ids = post.getlist('teachers[]')
+    coefficients = post.getlist('coefficients[]')
+    rows, seen = [], set()
+    for i, subject_id in enumerate(subject_ids):
+        if not subject_id:
+            continue
+        subject = Subject.objects.filter(pk=subject_id).first()
+        if not subject:
+            raise ValueError('Matière introuvable.')
+        if subject.pk in seen:
+            raise ValueError(f'La matière « {subject.name} » est ajoutée deux fois.')
+        seen.add(subject.pk)
+        teacher_id = (teacher_ids[i] if i < len(teacher_ids) else '') or None
+        coef = _parse_coefficient(coefficients[i] if i < len(coefficients) else '', subject.name)
+        rows.append((subject, teacher_id, coef))
+    return rows
+
+
+def _save_subject_rows(class_obj, rows):
+    from .models import SubjectClass
+    for subject, teacher_id, coef in rows:
+        subject.classes.add(class_obj)
+        SubjectClass.objects.create(subject=subject, classe=class_obj, teacher_id=teacher_id, coefficient=coef)
+
+
+@login_required
+@teacher_mgmt_required
+def class_coefficients(request, pk):
+    """Modifier rapidement les coefficients des matières d'une classe"""
+    from .models import SubjectClass
+    class_obj = get_object_or_404(Class, pk=pk)
+    subject_classes = list(SubjectClass.objects.filter(classe=class_obj).select_related('subject', 'teacher').order_by('subject__name'))
+
+    if request.method == 'POST':
+        try:
+            new_values = {sc.pk: _parse_coefficient(request.POST.get(f'coef_{sc.pk}'), sc.subject.name) for sc in subject_classes}
+        except ValueError as e:
+            messages.error(request, str(e))
+        else:
+            changed = 0
+            with transaction.atomic():
+                for sc in subject_classes:
+                    if sc.coefficient != new_values[sc.pk]:
+                        sc.coefficient = new_values[sc.pk]
+                        sc.save(update_fields=['coefficient', 'updated_at'])
+                        changed += 1
+            messages.success(request, f'{changed} coefficient(s) mis à jour pour {class_obj.name}.' if changed else 'Aucun changement.')
+            return redirect('class_detail', pk=pk)
+
+    context = {
+        'class': class_obj,
+        'subject_classes': subject_classes,
+        'total_coefficients': sum(sc.coefficient for sc in subject_classes),
+    }
+    return render(request, 'classes/class_coefficients.html', context)
+
+
 @login_required
 @teacher_mgmt_required
 def class_edit(request, pk):
@@ -477,53 +521,30 @@ def class_edit(request, pk):
     elif request.method == 'POST':
         scolarite_amount = request.POST.get('scolarite_amount')
         try:
-            # Mettre à jour les informations de base
-            class_obj.name = request.POST.get('name')
-            class_obj.level = request.POST.get('level')
-            teacher_id = request.POST.get('teacher')
-            class_obj.teacher_id = teacher_id if teacher_id else None
-            class_obj.save()
+            # Valider les matières/coefficients AVANT de toucher à la base
+            rows = _parse_subject_rows(request.POST)
 
-            fee_warning = _save_scolarite_fee(class_obj, scolarite_amount)
+            # Tout ou rien : en cas d'erreur, l'ancienne configuration est conservée
+            with transaction.atomic():
+                class_obj.name = request.POST.get('name')
+                class_obj.level = request.POST.get('level')
+                teacher_id = request.POST.get('teacher')
+                class_obj.teacher_id = teacher_id if teacher_id else None
+                class_obj.save()
+
+                fee_warning = _save_scolarite_fee(class_obj, scolarite_amount)
+
+                from .models import SubjectClass
+                SubjectClass.objects.filter(classe=class_obj).delete()
+                class_obj.subject_set.clear()
+                _save_subject_rows(class_obj, rows)
+
             if fee_warning:
                 messages.warning(request, fee_warning)
-
-            # Importer le modèle SubjectClass
-            from .models import SubjectClass
-
-            # Supprimer les anciennes associations SubjectClass
-            SubjectClass.objects.filter(classe=class_obj).delete()
-
-            # Vider les matières associées
-            class_obj.subject_set.clear()
-
-            # Récupérer les nouvelles matières, enseignants et coefficients
-            subject_ids = request.POST.getlist('subjects[]')
-            teacher_ids = request.POST.getlist('teachers[]')
-            coefficients = request.POST.getlist('coefficients[]')
-
-            # Créer les nouvelles associations
-            for i, subject_id in enumerate(subject_ids):
-                if subject_id:
-                    subject = Subject.objects.get(pk=subject_id)
-                    teacher_id_for_subject = teacher_ids[i] if i < len(teacher_ids) else None
-                    coefficient = int(coefficients[i]) if i < len(coefficients) and coefficients[i] else 1
-
-                    # Ajouter la classe à la matière
-                    subject.classes.add(class_obj)
-
-                    # Créer l'entrée SubjectClass
-                    SubjectClass.objects.create(
-                        subject=subject,
-                        classe=class_obj,
-                        teacher_id=teacher_id_for_subject if teacher_id_for_subject else None,
-                        coefficient=coefficient
-                    )
-
             messages.success(request, f'Classe {class_obj.name} modifiée avec succès')
             return redirect('class_detail', pk=pk)
         except Exception as e:
-            messages.error(request, f'Erreur: {str(e)}')
+            messages.error(request, f'Erreur : {e} — aucune modification enregistrée.')
 
     # Charger les données pour l'affichage
     teachers = Teacher.objects.all()

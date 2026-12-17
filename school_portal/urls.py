@@ -14,6 +14,7 @@ urlpatterns = [
     path('classes/create/', views.class_create, name='classes_create'),
     path('classes/<int:pk>/', views.class_detail, name='class_detail'),
     path('classes/<int:pk>/edit/', views.class_edit, name='class_edit'),
+    path('classes/<int:pk>/coefficients/', views.class_coefficients, name='class_coefficients'),
     path('classes/<int:pk>/delete/', views.class_delete, name='class_delete'),
     path('classes/<int:pk>/assign-students/', views.assign_students, name='assign_students'),
     path('classes/<int:pk>/students/', views.class_students, name='class_students'),

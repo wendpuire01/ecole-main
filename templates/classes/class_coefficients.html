@@ -1,0 +1,76 @@
+{% extends 'base.html' %}
+
+{% block title %}Coefficients - {{ class.name }}{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h1 class="h2 mb-1">Coefficients — {{ class.name }}</h1>
+            <p class="text-muted mb-0">Modifiez le coefficient de chaque matière (entier de 1 à 10). Les moyennes et bulletins sont recalculés automatiquement.</p>
+        </div>
+        <a href="{% url 'class_detail' class.id %}" class="btn btn-outline-secondary">
+            <i class="fas fa-arrow-left me-2"></i>Retour
+        </a>
+    </div>
+
+    {% if subject_classes %}
+    <form method="POST">
+        {% csrf_token %}
+        <div class="card">
+            <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Matière</th>
+                            <th>Enseignant</th>
+                            <th style="width: 160px;">Coefficient</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for sc in subject_classes %}
+                        <tr>
+                            <td><strong>{{ sc.subject.name }}</strong></td>
+                            <td>{{ sc.teacher.name|default:"—" }}</td>
+                            <td>
+                                <input type="number" name="coef_{{ sc.id }}" value="{{ sc.coefficient }}"
+                                       min="1" max="10" step="1" required
+                                       class="form-control coef-input">
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    <tfoot>
+                        <tr class="table-light">
+                            <th colspan="2" class="text-end">Total des coefficients</th>
+                            <th id="coef-total">{{ total_coefficients }}</th>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+            <div class="card-footer d-flex justify-content-end gap-2">
+                <a href="{% url 'class_detail' class.id %}" class="btn btn-outline-secondary">Annuler</a>
+                <button type="submit" class="btn btn-success">
+                    <i class="fas fa-save me-2"></i>Enregistrer
+                </button>
+            </div>
+        </div>
+    </form>
+    {% else %}
+    <div class="alert alert-warning">
+        Aucune matière n'est associée à cette classe.
+        <a href="{% url 'class_edit' class.id %}">Ajouter des matières</a>
+    </div>
+    {% endif %}
+</div>
+
+<script>
+document.querySelectorAll('.coef-input').forEach(function (input) {
+    input.addEventListener('input', function () {
+        let total = 0;
+        document.querySelectorAll('.coef-input').forEach(function (i) { total += parseInt(i.value, 10) || 0; });
+        document.getElementById('coef-total').textContent = total;
+    });
+});
+</script>
+{% endblock %}
